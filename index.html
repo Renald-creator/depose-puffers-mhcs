@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Dépose Puffers">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIINfQ3G7yd6gm7MZ8LAaRZ9n6D8v6B1Q8w=" crossorigin="">
+  <title>Dépose Puffers MHCS</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { background: #f3f4f6; color: #111827; }
+    header { padding: calc(10px + env(safe-area-inset-top)) 12px 10px; background:#111827; color:white; }
+    header h1 { margin:0; font-size:20px; }
+    header p { margin:4px 0 0; font-size:13px; opacity:.8; }
+    .controls { display:grid; grid-template-columns: 1fr auto; gap:8px; padding:10px; background:white; }
+    select, input, button { font:inherit; border:1px solid #cbd5e1; border-radius:10px; padding:10px 12px; }
+    button { background:white; font-weight:600; }
+    button.primary { background:#111827; color:white; border-color:#111827; }
+    .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding:0 10px 10px; background:white; }
+    .stat { background:#f3f4f6; border-radius:10px; padding:8px; text-align:center; }
+    .stat strong { display:block; font-size:20px; }
+    .stat span { font-size:12px; color:#475569; }
+    #map { height: calc(100% - 220px); min-height:420px; }
+    .bottom { position:fixed; left:0; right:0; bottom:0; z-index:1000; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:rgba(255,255,255,.96); border-top:1px solid #d1d5db; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .marker { width:22px; height:22px; border-radius:50%; border:3px solid white; box-shadow:0 1px 5px rgba(0,0,0,.45); }
+    .todo { background:#dc2626; }
+    .done { background:#16a34a; }
+    .missing { background:#f59e0b; }
+    .popup-title { font-weight:700; font-size:16px; margin-bottom:8px; }
+    .popup-actions { display:grid; gap:7px; min-width:190px; }
+    .popup-actions button { width:100%; }
+    .legend { background:white; padding:8px; border-radius:8px; box-shadow:0 1px 5px rgba(0,0,0,.25); font-size:12px; }
+    .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; }
+    @media (prefers-color-scheme: dark) {
+      body { background:#111827; color:#f9fafb; }
+      .controls,.stats,.bottom { background:#1f2937; }
+      .stat { background:#374151; }
+      .stat span { color:#d1d5db; }
+      select,input,button { background:#111827; color:white; border-color:#4b5563; }
+      .legend { background:#1f2937; color:white; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Dépose Puffers MHCS</h1>
+  <p>Suivi terrain – données enregistrées sur cet appareil</p>
+</header>
+
+<div class="controls">
+  <select id="sector"></select>
+  <button id="locate">Ma position</button>
+  <input id="search" type="search" inputmode="numeric" placeholder="N° du puffer" aria-label="Rechercher un puffer">
+  <button id="searchBtn" class="primary">Rechercher</button>
+</div>
+
+<div class="stats">
+  <div class="stat"><strong id="total">0</strong><span>Total</span></div>
+  <div class="stat"><strong id="done">0</strong><span>Déposés</span></div>
+  <div class="stat"><strong id="remaining">0</strong><span>Restants</span></div>
+</div>
+
+<div id="map"></div>
+
+<div class="bottom">
+  <button id="next" class="primary">Puffer restant le plus proche</button>
+  <button id="reset">Réinitialiser le secteur</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="data.js"></script>
+<script>
+(() => {
+  const sectorSelect = document.getElementById('sector');
+  const searchInput = document.getElementById('search');
+  const totalEl = document.getElementById('total');
+  const doneEl = document.getElementById('done');
+  const remainingEl = document.getElementById('remaining');
+  let currentSector = null;
+  let markers = [];
+  let userLocation = null;
+  let userMarker = null;
+  let trackLayer = null;
+
+  const map = L.map('map', { zoomControl: true }).setView([49.17, 4.12], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 20,
+    attribution: '&copy; OpenStreetMap'
+  }).addTo(map);
+
+  const legend = L.control({position:'topright'});
+  legend.onAdd = () => {
+    const d = L.DomUtil.create('div','legend');
+    d.innerHTML = '<div><span class="dot" style="background:#dc2626"></span>À déposer</div>' +
+                  '<div><span class="dot" style="background:#16a34a"></span>Déposé</div>' +
+                  '<div><span class="dot" style="background:#f59e0b"></span>Introuvable</div>';
+    return d;
+  };
+  legend.addTo(map);
+
+  SECTORS.forEach((s, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = `${s.name} (${s.points.length})`;
+    sectorSelect.appendChild(o);
+  });
+
+  function key(sector, point) {
+    return `mhcs-puffer:${sector.name}:${point.name}`;
+  }
+
+  function statusOf(sector, point) {
+    return localStorage.getItem(key(sector,point)) || 'todo';
+  }
+
+  function setStatus(sector, point, status) {
+    localStorage.setItem(key(sector,point), status);
+  }
+
+  function iconFor(status) {
+    return L.divIcon({
+      className:'',
+      html:`<div class="marker ${status}"></div>`,
+      iconSize:[22,22],
+      iconAnchor:[11,11]
+    });
+  }
+
+  function updateStats() {
+    const statuses = currentSector.points.map(p => statusOf(currentSector,p));
+    const done = statuses.filter(s => s === 'done').length;
+    totalEl.textContent = statuses.length;
+    doneEl.textContent = done;
+    remainingEl.textContent = statuses.filter(s => s !== 'done').length;
+  }
+
+  function popupHtml(point, index) {
+    const st = statusOf(currentSector, point);
+    return `<div class="popup-title">${currentSector.name} – Puffer ${point.name}</div>
+      <div style="margin-bottom:8px">État : <strong>${st==='done'?'Déposé':st==='missing'?'Introuvable':'À déposer'}</strong></div>
+      <div class="popup-actions">
+        <button data-action="done" data-index="${index}">✓ Déposé</button>
+        <button data-action="missing" data-index="${index}">⚠ Introuvable</button>
+        <button data-action="todo" data-index="${index}">↩ Remettre à déposer</button>
+        <button data-action="navigate" data-index="${index}">Ouvrir dans Plans</button>
+      </div>`;
+  }
+
+  function renderSector(index) {
+    currentSector = SECTORS[index];
+    markers.forEach(m => map.removeLayer(m));
+    markers = [];
+    if (trackLayer) map.removeLayer(trackLayer);
+
+    currentSector.points.forEach((p,i) => {
+      const m = L.marker([p.lat,p.lon], {icon:iconFor(statusOf(currentSector,p))})
+        .addTo(map)
+        .bindPopup(popupHtml(p,i));
+      m.on('popupopen', () => {
+        const popup = m.getPopup().getElement();
+        popup.querySelectorAll('button[data-action]').forEach(btn => {
+          btn.addEventListener('click', () => handleAction(btn.dataset.action, Number(btn.dataset.index), m));
+        });
+      });
+      markers.push(m);
+    });
+
+    if (currentSector.track.length > 1) {
+      trackLayer = L.polyline(currentSector.track.map(p => [p.lat,p.lon]), {weight:3, opacity:.65}).addTo(map);
+    }
+
+    const all = currentSector.points.map(p => [p.lat,p.lon]);
+    if (all.length) map.fitBounds(all, {padding:[30,30], maxZoom:17});
+    updateStats();
+  }
+
+  function handleAction(action, index, marker) {
+    const p = currentSector.points[index];
+    if (action === 'navigate') {
+      window.location.href = `https://maps.apple.com/?daddr=${p.lat},${p.lon}&dirflg=w`;
+      return;
+    }
+    setStatus(currentSector, p, action);
+    marker.setIcon(iconFor(action));
+    marker.setPopupContent(popupHtml(p,index));
+    updateStats();
+    marker.closePopup();
+  }
+
+  function locate() {
+    if (!navigator.geolocation) {
+      alert("La localisation n'est pas disponible sur cet appareil.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(pos => {
+      userLocation = {lat:pos.coords.latitude, lon:pos.coords.longitude};
+      if (userMarker) map.removeLayer(userMarker);
+      userMarker = L.circleMarker([userLocation.lat,userLocation.lon], {
+        radius:9, weight:3, color:'#fff', fillColor:'#2563eb', fillOpacity:1
+      }).addTo(map).bindPopup('Votre position');
+      map.setView([userLocation.lat,userLocation.lon], 17);
+    }, err => alert("Autorisez la localisation dans Safari pour utiliser cette fonction."), {
+      enableHighAccuracy:true, timeout:12000, maximumAge:5000
+    });
+  }
+
+  function distance(a,b) {
+    const R=6371000, rad=x=>x*Math.PI/180;
+    const dLat=rad(b.lat-a.lat), dLon=rad(b.lon-a.lon);
+    const x=Math.sin(dLat/2)**2 + Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+    return 2*R*Math.asin(Math.sqrt(x));
+  }
+
+  document.getElementById('next').addEventListener('click', () => {
+    if (!userLocation) { locate(); return; }
+    let best=null;
+    currentSector.points.forEach((p,i) => {
+      if (statusOf(currentSector,p) === 'done') return;
+      const d=distance(userLocation,p);
+      if (!best || d<best.d) best={i,d};
+    });
+    if (!best) { alert('Tous les puffers de ce secteur sont déposés.'); return; }
+    map.setView([currentSector.points[best.i].lat,currentSector.points[best.i].lon], 19);
+    markers[best.i].openPopup();
+  });
+
+  document.getElementById('searchBtn').addEventListener('click', () => {
+    const q=searchInput.value.trim().toLowerCase();
+    const i=currentSector.points.findIndex(p => String(p.name).toLowerCase() === q);
+    if (i<0) { alert('Puffer non trouvé dans ce secteur.'); return; }
+    map.setView([currentSector.points[i].lat,currentSector.points[i].lon], 19);
+    markers[i].openPopup();
+  });
+  searchInput.addEventListener('keydown', e => { if(e.key==='Enter') document.getElementById('searchBtn').click(); });
+
+  document.getElementById('locate').addEventListener('click', locate);
+  sectorSelect.addEventListener('change', e => renderSector(Number(e.target.value)));
+  document.getElementById('reset').addEventListener('click', () => {
+    if (!confirm(`Réinitialiser tous les puffers de ${currentSector.name} ?`)) return;
+    currentSector.points.forEach(p => localStorage.removeItem(key(currentSector,p)));
+    renderSector(Number(sectorSelect.value));
+  });
+
+  renderSector(0);
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('service-worker.js').catch(()=>{});
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+DÉPOSE PUFFERS MHCS — INSTALLATION
+
+Contenu :
+- index.html : application
+- data.js : points GPX intégrés
+- manifest.webmanifest et service-worker.js : installation PWA
+
+IMPORTANT :
+Pour l'utiliser comme une vraie application sur iPhone avec GPS, le dossier doit être publié sur une adresse HTTPS.
+La méthode la plus simple est de déposer les 4 fichiers sur un hébergement interne MHCS autorisé, SharePoint statique compatible, GitHub Pages professionnel autorisé, Netlify ou équivalent validé par votre service informatique.
+
+Une fois l'adresse HTTPS ouverte dans Safari sur l'iPhone :
+1. Touchez le bouton Partager.
+2. Choisissez « Sur l'écran d'accueil ».
+3. Nommez-la « Puffers MHCS ».
+4. Ouvrez l'icône créée.
+5. Autorisez la localisation.
+
+Données intégrées :
+- Taissy : 116 points
+- Sillery : 265 points
+- Verzenay : 90 points
+- Mailly-Champagne : 1 point seulement dans le fichier fourni
+
+La progression est enregistrée localement sur l'iPhone. Ne supprimez pas les données Safari avant la fin de la dépose.
