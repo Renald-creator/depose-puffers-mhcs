@@ -23,3 +23,4 @@ Données intégrées :
 - Mailly-Champagne : 1 point seulement dans le fichier fourni
 
 La progression est enregistrée localement sur l'iPhone. Ne supprimez pas les données Safari avant la fin de la dépose.
+Mise en ligne GitHub Pages
